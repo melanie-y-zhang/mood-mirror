@@ -10,13 +10,15 @@
         body {
             font-family: sans-serif;
             text-align: center;
-            background: #f0f9f0;
+            background: #aadfb9;
         }
 
         video {
-            width: 160px;
-            border: 1px solid #444;
-            margin: 10px;
+            top: 10px;
+            width: 300px;
+            height: 225px;
+            border: 2px solid #444;
+            margin: 5px;
         }
 
         canvas {
@@ -29,12 +31,13 @@
         #loading,
         #status {
             font-size: 18px;
-            margin: 20px;
+            margin: 10px;
             color: #333;
         }
 
         .debug {
-            background: #fff;
+            margin-top: 50px;
+            background: #b7dfc3;
             border: 1px solid #ccc;
             padding: 10px;
             margin: 10px;
@@ -54,7 +57,7 @@
 
     <video id="localVideo" autoplay muted playsinline></video>
     <video id="remoteVideo" autoplay playsinline></video>
-    <canvas id="garden" width="600" height="400"></canvas>
+    <canvas id="garden" width="620" height="320"></canvas>
 
     <div id="debug" class="debug">Debug log will appear here...</div>
 
@@ -63,7 +66,7 @@
         let debugLog = document.getElementById('debug');
         let smileCount = 0;
         let lastSmileTime = 0;
-        const SMILE_COOLDOWN = 1000; // 1 second between smiles
+        const SMILE_COOLDOWN = 1500; // 1.5 seconds between smiles
 
         function log(message) {
             console.log(message);
@@ -106,7 +109,7 @@
 
             // Draw and animate flowers
             flowers.forEach((f, index) => {
-                if (f.size < f.targetSize) {
+                if (f.size < f.targetSize && !f.shrinking) {
                     f.size += 0.8; // Slightly faster growth
                 }
 
@@ -127,9 +130,17 @@
                 // Remove flowers after they reach full size and stay for a while
                 if (f.size >= f.targetSize) {
                     f.age = (f.age || 0) + 1;
-                    if (f.age > 300) { // Remove after ~5 seconds at 60fps
-                        flowers.splice(index, 1);
+                    if (f.age >= 500) {
+                        f.shrinking = true;
                     }
+                }
+
+                if (f.shrinking) {
+                    f.size -= 0.8;
+                    if (f.size <= 0) {
+                        flowers.splice(index, 1);
+                        return;
+                    };
                 }
             });
 
@@ -144,9 +155,10 @@
                 x: Math.random() * (canvas.width - 40) + 20, // Keep away from edges
                 y: canvas.height - 50,
                 size: 1, // Start with size 1 instead of 0
-                targetSize: 15 + Math.random() * 10, // Vary flower size
+                targetSize: 20 + Math.random() * 10, // Vary flower size
                 color: flowerColors[Math.floor(Math.random() * flowerColors.length)],
-                age: 0
+                age: 0,
+                shrinking: false
             };
             flowers.push(flower);
             log(`Flower added at (${flower.x}, ${flower.y}), target size: ${flower.targetSize}`);
