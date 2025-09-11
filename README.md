@@ -18,7 +18,7 @@ source venv/bin/activate
 
 3. install dependencies
 ```
-pip install flask flask-socketio
+pip install -r requirements.txt
 ```
 
 4. download face-api.js and models
