@@ -26,10 +26,22 @@
             margin: 20px auto;
         }
 
-        #loading {
+        #loading,
+        #status {
             font-size: 18px;
             margin: 20px;
             color: #333;
+        }
+
+        .debug {
+            background: #fff;
+            border: 1px solid #ccc;
+            padding: 10px;
+            margin: 10px;
+            text-align: left;
+            font-size: 12px;
+            max-height: 100px;
+            overflow-y: auto;
         }
     </style>
 </head>
@@ -37,55 +49,124 @@
 <body>
     <h1>🌸 hank & mel's garden 🌸</h1>
     <div id="loading">Loading models and camera...</div>
+    <div id="status">Connecting...</div>
+    <div id="userCount">Users: 0</div>
+
     <video id="localVideo" autoplay muted playsinline></video>
     <video id="remoteVideo" autoplay playsinline></video>
     <canvas id="garden" width="600" height="400"></canvas>
 
+    <div id="debug" class="debug">Debug log will appear here...</div>
+
     <script>
         const socket = io();
+        let debugLog = document.getElementById('debug');
+        let smileCount = 0;
+        let lastSmileTime = 0;
+        const SMILE_COOLDOWN = 1000; // 1 second between smiles
+
+        function log(message) {
+            console.log(message);
+            debugLog.innerHTML += new Date().toLocaleTimeString() + ': ' + message + '<br>';
+            debugLog.scrollTop = debugLog.scrollHeight;
+        }
+
+        // Socket connection events
+        socket.on('connect', () => {
+            log('Connected to server!');
+            document.getElementById('status').innerText = 'Connected';
+        });
+
+        socket.on('disconnect', () => {
+            log('Disconnected from server');
+            document.getElementById('status').innerText = 'Disconnected';
+        });
+
+        socket.on('user_count', (data) => {
+            document.getElementById('userCount').innerText = `Users: ${data.count}`;
+            log(`User count updated: ${data.count}`);
+        });
 
         // --- Garden setup ---
         const canvas = document.getElementById("garden");
         const ctx = canvas.getContext("2d");
         const flowers = [];
 
+        // Different flower colors for variety
+        const flowerColors = ['#FF69B4', '#FF1493', '#FFB6C1', '#FFC0CB', '#DA70D6'];
+
         function drawGarden() {
+            // Clear and draw background
             ctx.fillStyle = "#cfe9d8";
             ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Draw ground
             ctx.fillStyle = "#3cb043";
             ctx.fillRect(0, canvas.height - 50, canvas.width, 50);
 
-            flowers.forEach(f => {
-                if (f.size < f.targetSize) f.size += 0.5;
+            // Draw and animate flowers
+            flowers.forEach((f, index) => {
+                if (f.size < f.targetSize) {
+                    f.size += 0.8; // Slightly faster growth
+                }
+
+                // Draw flower
                 ctx.fillStyle = f.color;
                 ctx.beginPath();
-                ctx.arc(f.x, f.y - f.size, f.size, 0, Math.PI * 2);
+                ctx.arc(f.x, f.y - f.size, f.size * 0.8, 0, Math.PI * 2);
                 ctx.fill();
+
+                // Add a simple stem
+                ctx.strokeStyle = "#228B22";
+                ctx.lineWidth = 2;
+                ctx.beginPath();
+                ctx.moveTo(f.x, f.y);
+                ctx.lineTo(f.x, f.y - f.size * 0.5);
+                ctx.stroke();
+
+                // Remove flowers after they reach full size and stay for a while
+                if (f.size >= f.targetSize) {
+                    f.age = (f.age || 0) + 1;
+                    if (f.age > 300) { // Remove after ~5 seconds at 60fps
+                        flowers.splice(index, 1);
+                    }
+                }
             });
 
             requestAnimationFrame(drawGarden);
         }
         drawGarden();
 
+        // Handle flower growing from smile events
         socket.on("grow", data => {
-            flowers.push({
-                x: Math.random() * canvas.width,
+            log(`Flower growing! From: ${data.user}`);
+            const flower = {
+                x: Math.random() * (canvas.width - 40) + 20, // Keep away from edges
                 y: canvas.height - 50,
-                size: 0,
-                targetSize: 20,
-                color: "pink"
-            });
+                size: 1, // Start with size 1 instead of 0
+                targetSize: 15 + Math.random() * 10, // Vary flower size
+                color: flowerColors[Math.floor(Math.random() * flowerColors.length)],
+                age: 0
+            };
+            flowers.push(flower);
+            log(`Flower added at (${flower.x}, ${flower.y}), target size: ${flower.targetSize}`);
         });
 
         // --- Load Face API models ---
         async function loadModels() {
-            console.log("Loading TinyFaceDetector...");
-            await faceapi.nets.tinyFaceDetector.loadFromUri("/static/models");
-            console.log("TinyFaceDetector loaded!");
+            try {
+                log("Loading TinyFaceDetector...");
+                await faceapi.nets.tinyFaceDetector.loadFromUri("/static/models");
+                log("TinyFaceDetector loaded!");
 
-            console.log("Loading FaceExpressionNet...");
-            await faceapi.nets.faceExpressionNet.loadFromUri("/static/models");
-            console.log("FaceExpressionNet loaded!");
+                log("Loading FaceExpressionNet...");
+                await faceapi.nets.faceExpressionNet.loadFromUri("/static/models");
+                log("FaceExpressionNet loaded!");
+                return true;
+            } catch (error) {
+                log("Error loading models: " + error.message);
+                return false;
+            }
         }
 
         // --- Camera + WebRTC setup ---
@@ -96,12 +177,17 @@
 
         async function initLocalMedia() {
             try {
-                localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+                localStream = await navigator.mediaDevices.getUserMedia({
+                    video: { width: 160, height: 120 },
+                    audio: true
+                });
                 localVideo.srcObject = localStream;
-                document.getElementById("loading").innerText = "Models loaded! Starting video...";
+                log("Camera access granted!");
+                return true;
             } catch (err) {
-                console.error("Error accessing camera/microphone:", err);
+                log("Error accessing camera/microphone: " + err.message);
                 document.getElementById("loading").innerText = "Camera access denied!";
+                return false;
             }
         }
 
@@ -111,67 +197,131 @@
 
             peerConnection.ontrack = e => {
                 remoteVideo.srcObject = e.streams[0];
+                log("Remote video stream received!");
             };
 
             peerConnection.onicecandidate = event => {
-                if (event.candidate) socket.emit("webrtc-ice-candidate", { candidate: event.candidate });
+                if (event.candidate) {
+                    socket.emit("webrtc-ice-candidate", { candidate: event.candidate });
+                }
+            };
+
+            peerConnection.onconnectionstatechange = () => {
+                log("WebRTC connection state: " + peerConnection.connectionState);
             };
         }
 
+        // WebRTC signaling handlers
         socket.on("webrtc-offer", async data => {
+            log("Received WebRTC offer");
             if (!peerConnection) createPeerConnection();
-            await peerConnection.setRemoteDescription(new RTCSessionDescription(data.offer));
-            const answer = await peerConnection.createAnswer();
-            await peerConnection.setLocalDescription(answer);
-            socket.emit("webrtc-answer", { answer });
+            try {
+                await peerConnection.setRemoteDescription(new RTCSessionDescription(data.offer));
+                const answer = await peerConnection.createAnswer();
+                await peerConnection.setLocalDescription(answer);
+                socket.emit("webrtc-answer", { answer });
+                log("Sent WebRTC answer");
+            } catch (err) {
+                log("Error handling WebRTC offer: " + err.message);
+            }
         });
 
         socket.on("webrtc-answer", async data => {
-            await peerConnection.setRemoteDescription(new RTCSessionDescription(data.answer));
+            log("Received WebRTC answer");
+            try {
+                await peerConnection.setRemoteDescription(new RTCSessionDescription(data.answer));
+            } catch (err) {
+                log("Error handling WebRTC answer: " + err.message);
+            }
         });
 
         socket.on("webrtc-ice-candidate", async data => {
-            try { await peerConnection.addIceCandidate(new RTCIceCandidate(data.candidate)); }
-            catch (e) { console.error(e); }
+            try {
+                await peerConnection.addIceCandidate(new RTCIceCandidate(data.candidate));
+            } catch (e) {
+                log("Error adding ICE candidate: " + e.message);
+            }
         });
 
         async function startCall() {
-            await initLocalMedia();
+            const mediaSuccess = await initLocalMedia();
+            if (!mediaSuccess) return false;
+
             createPeerConnection();
-            const offer = await peerConnection.createOffer();
-            await peerConnection.setLocalDescription(offer);
-            socket.emit("webrtc-offer", { offer });
+            try {
+                const offer = await peerConnection.createOffer();
+                await peerConnection.setLocalDescription(offer);
+                socket.emit("webrtc-offer", { offer });
+                log("Sent WebRTC offer");
+                return true;
+            } catch (err) {
+                log("Error creating WebRTC offer: " + err.message);
+                return false;
+            }
         }
 
         // --- Smile detection ---
         async function startSmileDetection() {
             const video = localVideo;
-            video.addEventListener("play", () => {
-                const canvasFace = faceapi.createCanvasFromMedia(video);
-                document.body.append(canvasFace);
-                const displaySize = { width: video.width, height: video.height };
-                faceapi.matchDimensions(canvasFace, displaySize);
 
-                setInterval(async () => {
-                    const detections = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions())
-                        .withFaceExpressions();
-                    detections.forEach(d => {
-                        if (d.expressions.happy > 0.7) {
-                            socket.emit("smile", { user: "you" });
-                        }
-                    });
-                }, 200); // 5 FPS
+            video.addEventListener("loadeddata", async () => {
+                log("Video loaded, starting smile detection...");
+
+                // Create detection loop
+                const detectSmiles = async () => {
+                    try {
+                        const detections = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions())
+                            .withFaceExpressions();
+
+                        detections.forEach(detection => {
+                            const happiness = detection.expressions.happy;
+                            if (happiness > 0.7) {
+                                const now = Date.now();
+                                if (now - lastSmileTime > SMILE_COOLDOWN) {
+                                    smileCount++;
+                                    lastSmileTime = now;
+                                    log(`Smile detected! (${happiness.toFixed(2)} confidence, count: ${smileCount})`);
+                                    socket.emit("smile", {
+                                        user: "you",
+                                        timestamp: now,
+                                        confidence: happiness
+                                    });
+                                }
+                            }
+                        });
+                    } catch (err) {
+                        log("Smile detection error: " + err.message);
+                    }
+
+                    // Schedule next detection
+                    setTimeout(detectSmiles, 200); // 5 FPS
+                };
+
+                detectSmiles();
             });
         }
 
         // --- Initialize everything ---
         async function init() {
             document.getElementById("loading").innerText = "Loading models...";
-            await loadModels();
+
+            const modelsLoaded = await loadModels();
+            if (!modelsLoaded) {
+                document.getElementById("loading").innerText = "Failed to load models!";
+                return;
+            }
+
             document.getElementById("loading").innerText = "Starting camera and call...";
-            await startCall();
-            startSmileDetection();
+
+            const callStarted = await startCall();
+            if (!callStarted) {
+                document.getElementById("loading").innerText = "Failed to start camera!";
+                return;
+            }
+
+            await startSmileDetection();
             document.getElementById("loading").style.display = "none";
+            log("Initialization complete!");
         }
 
         window.onload = init;
