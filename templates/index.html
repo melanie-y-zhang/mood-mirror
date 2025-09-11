@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Mood Garden</title>
+    <script src="https://cdn.jsdelivr.net/npm/socket.io-client@4/dist/socket.io.min.js"></script>
+    <script defer src="/static/face-api.min.js"></script>
+    <style>
+        body {
+            font-family: sans-serif;
+            text-align: center;
+            background: #f0f9f0;
+        }
+
+        video {
+            width: 160px;
+            border: 1px solid #444;
+            margin: 10px;
+        }
+
+        canvas {
+            border: 2px solid #444;
+            background: #cfe9d8;
+            display: block;
+            margin: 20px auto;
+        }
+
+        #loading {
+            font-size: 18px;
+            margin: 20px;
+            color: #333;
+        }
+    </style>
+</head>
+
+<body>
+    <h1>🌸 hank & mel's garden 🌸</h1>
+    <div id="loading">Loading models and camera...</div>
+    <video id="localVideo" autoplay muted playsinline></video>
+    <video id="remoteVideo" autoplay playsinline></video>
+    <canvas id="garden" width="600" height="400"></canvas>
+
+    <script>
+        const socket = io();
+
+        // --- Garden setup ---
+        const canvas = document.getElementById("garden");
+        const ctx = canvas.getContext("2d");
+        const flowers = [];
+
+        function drawGarden() {
+            ctx.fillStyle = "#cfe9d8";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = "#3cb043";
+            ctx.fillRect(0, canvas.height - 50, canvas.width, 50);
+
+            flowers.forEach(f => {
+                if (f.size < f.targetSize) f.size += 0.5;
+                ctx.fillStyle = f.color;
+                ctx.beginPath();
+                ctx.arc(f.x, f.y - f.size, f.size, 0, Math.PI * 2);
+                ctx.fill();
+            });
+
+            requestAnimationFrame(drawGarden);
+        }
+        drawGarden();
+
+        socket.on("grow", data => {
+            flowers.push({
+                x: Math.random() * canvas.width,
+                y: canvas.height - 50,
+                size: 0,
+                targetSize: 20,
+                color: "pink"
+            });
+        });
+
+        // --- Load Face API models ---
+        async function loadModels() {
+            console.log("Loading TinyFaceDetector...");
+            await faceapi.nets.tinyFaceDetector.loadFromUri("/static/models");
+            console.log("TinyFaceDetector loaded!");
+
+            console.log("Loading FaceExpressionNet...");
+            await faceapi.nets.faceExpressionNet.loadFromUri("/static/models");
+            console.log("FaceExpressionNet loaded!");
+        }
+
+        // --- Camera + WebRTC setup ---
+        let localStream, peerConnection;
+        const config = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
+        const localVideo = document.getElementById("localVideo");
+        const remoteVideo = document.getElementById("remoteVideo");
+
+        async function initLocalMedia() {
+            try {
+                localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+                localVideo.srcObject = localStream;
+                document.getElementById("loading").innerText = "Models loaded! Starting video...";
+            } catch (err) {
+                console.error("Error accessing camera/microphone:", err);
+                document.getElementById("loading").innerText = "Camera access denied!";
+            }
+        }
+
+        function createPeerConnection() {
+            peerConnection = new RTCPeerConnection(config);
+            localStream.getTracks().forEach(track => peerConnection.addTrack(track, localStream));
+
+            peerConnection.ontrack = e => {
+                remoteVideo.srcObject = e.streams[0];
+            };
+
+            peerConnection.onicecandidate = event => {
+                if (event.candidate) socket.emit("webrtc-ice-candidate", { candidate: event.candidate });
+            };
+        }
+
+        socket.on("webrtc-offer", async data => {
+            if (!peerConnection) createPeerConnection();
+            await peerConnection.setRemoteDescription(new RTCSessionDescription(data.offer));
+            const answer = await peerConnection.createAnswer();
+            await peerConnection.setLocalDescription(answer);
+            socket.emit("webrtc-answer", { answer });
+        });
+
+        socket.on("webrtc-answer", async data => {
+            await peerConnection.setRemoteDescription(new RTCSessionDescription(data.answer));
+        });
+
+        socket.on("webrtc-ice-candidate", async data => {
+            try { await peerConnection.addIceCandidate(new RTCIceCandidate(data.candidate)); }
+            catch (e) { console.error(e); }
+        });
+
+        async function startCall() {
+            await initLocalMedia();
+            createPeerConnection();
+            const offer = await peerConnection.createOffer();
+            await peerConnection.setLocalDescription(offer);
+            socket.emit("webrtc-offer", { offer });
+        }
+
+        // --- Smile detection ---
+        async function startSmileDetection() {
+            const video = localVideo;
+            video.addEventListener("play", () => {
+                const canvasFace = faceapi.createCanvasFromMedia(video);
+                document.body.append(canvasFace);
+                const displaySize = { width: video.width, height: video.height };
+                faceapi.matchDimensions(canvasFace, displaySize);
+
+                setInterval(async () => {
+                    const detections = await faceapi.detectAllFaces(video, new faceapi.TinyFaceDetectorOptions())
+                        .withFaceExpressions();
+                    detections.forEach(d => {
+                        if (d.expressions.happy > 0.7) {
+                            socket.emit("smile", { user: "you" });
+                        }
+                    });
+                }, 200); // 5 FPS
+            });
+        }
+
+        // --- Initialize everything ---
+        async function init() {
+            document.getElementById("loading").innerText = "Loading models...";
+            await loadModels();
+            document.getElementById("loading").innerText = "Starting camera and call...";
+            await startCall();
+            startSmileDetection();
+            document.getElementById("loading").style.display = "none";
+        }
+
+        window.onload = init;
+    </script>
+</body>
+
+</html>
