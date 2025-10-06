@@ -1,5 +1,7 @@
 # 🌸 love garden 🌸
-A real-time shared virtual garden that blooms with flowers when you and your partner smile! Built with WebRTC video calling, AI-powered smile detection, and synchronized animations.
+i thought of this idea during a long-distance relationship—we wanted a fun way to connect from a distance
+
+the love garden is a real-time shared virtual garden that blooms with flowers when you and your partner smile! built with WebRTC video calling, AI-powered smile detection, and synchronized animations.
 
 # tech stack
 - Backend: Flask, Flask-SocketIO
@@ -62,7 +64,9 @@ mood-garden/
 
 `ngrok http 5000`
 
-you will have to install ngrok and make a free account
+(you will have to install ngrok and make a free account)
+
+7. share the link with your partner and smile!
 
 # license
 this project is open source and available under the [MIT License].
